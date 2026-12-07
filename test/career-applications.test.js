@@ -36,7 +36,15 @@ test('published vacancies take on-page applications and closed vacancies refuse 
 
   const app = express();
   app.use(express.json());
-  app.use('/api',require('../server/routes/forms')(db, {}));
+  const deliveries = [];
+  let crmEnabled = true;
+  app.use('/api',require('../server/routes/forms')(db, {
+    async syncLeadToCrm(kind, data) {
+      deliveries.push({kind,data});
+      if (data.name === 'Delivery Failure') throw Error('CRM unavailable');
+      return {attempted: crmEnabled};
+    }
+  }));
   const server = app.listen(0,'127.0.0.1');
   await new Promise(resolve => server.once('listening',resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -55,7 +63,16 @@ test('published vacancies take on-page applications and closed vacancies refuse 
   assert.equal(rows[0].data.position,job.title);
   assert.equal(rows[0].data.jobId,'open');
   assert.equal(rows[0].data.portfolio,applicant.portfolio);
-  assert.equal(rows[0].crm_status,'not_required');
+  assert.equal(rows[0].crm_status,'synced');
+  assert.equal(deliveries.length,1);
+  assert.equal(deliveries[0].kind,'job-application');
+  assert.equal(deliveries[0].data.position,'Accounts Tutor');
+  assert.equal(deliveries[0].data.source,'Website Careers');
+  assert.equal((await submit({name:'Delivery Failure'})).status,200);
+  crmEnabled = false;
+  assert.equal((await submit({name:'CRM Disabled'})).status,200);
+  const statuses = await db.query('SELECT crm_status FROM contact_submissions');
+  assert.deepEqual(statuses.rows.map(item => item.crm_status).sort(), ['disabled','failed','synced']);
   await db.query('UPDATE website_content SET data=$1 WHERE id=$2',[draft,'open']);
   const closed = await fetch(endpoint,{method:'POST',body:new URLSearchParams(applicant)});
   assert.equal(closed.status,409);

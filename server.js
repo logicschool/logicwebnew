@@ -292,7 +292,7 @@ function serveBrochureDownload(res,token) {
   return json(res,400,{ok:false,error:'The brochure URL is not configured correctly'});
 }
 function compactLeadDescription(kind,data) {
-  const keys=['course','branch','mode','source','page','qualification','message','recommendation','formType','brochureKind','brochureLabel'];
+  const keys=kind==='job-application' ? ['position','jobId','portfolio','message','source','page'] : ['course','branch','mode','source','page','qualification','message','recommendation','formType','brochureKind','brochureLabel'];
   const lines=[`Website form: ${kind}`];
   for(const k of keys) if(data[k]!==undefined && data[k]!==null && String(data[k]).trim()) lines.push(`${k}: ${String(data[k]).trim()}`);
   return lines.join('\n');
@@ -359,23 +359,35 @@ async function syncLeadToCrm(kind,data) {
       const {uid}=await testOdooDirect(cfg);
       const model=String(cfg.model||'leads.logic').trim()||'leads.logic';
       const sourceName=crmSourceForLead(kind,data);
+      const application = kind === 'job-application';
+      const applicationName = application ? `${data.position} – ${data.name}` : '';
+      const fieldInfo = (cfg.customFieldMap || (application && model === 'leads.logic'))
+        ? await odooRpc(cfg.baseUrl,'object','execute_kw',[cfg.database,uid,cfg.apiKey,model,'fields_get',[],{attributes:['type','readonly']}])
+        : {};
+      const details = application ? compactLeadDescription(kind,data) : '';
+      const htmlDetails = application ? require('./server/services/content').esc(details).replace(/\n/g,'<br>') : '';
       let values;
       if(model==='leads.logic'){
         const sourceId=await ensureOdooLeadSource(cfg,uid,sourceName);
         values={
-          name:data.name||data.phone||data.email||'Website Lead',
+          name:applicationName||data.name||data.phone||data.email||'Website Lead',
           phone_number:data.phone||'',
           email_address:data.email||'',
           preferred_course:data.course||'',
           leads_source:sourceId
         };
+        if (application) {
+          const notes = ['description','notes','note'].find(key =>
+            ['text','html'].includes(fieldInfo[key]?.type) && !fieldInfo[key].readonly);
+          if (notes) values[notes] = fieldInfo[notes].type === 'html' ? htmlDetails : details;
+        }
       }else{
         values={
-          name:`Website Lead - ${data.name||data.phone||data.email||'New enquiry'}`,
+          name:applicationName||`Website Lead - ${data.name||data.phone||data.email||'New enquiry'}`,
           contact_name:data.name||'',
           phone:data.phone||'',
           email_from:data.email||'',
-          description:compactLeadDescription(kind,{...data,source:sourceName}),
+          description:application ? htmlDetails : compactLeadDescription(kind,{...data,source:sourceName}),
           type:'lead'
         };
       }
@@ -386,7 +398,6 @@ async function syncLeadToCrm(kind,data) {
       if(cfg.customFieldMap){
         let mapping={}; try{mapping=JSON.parse(cfg.customFieldMap)}catch{throw new Error('Custom field mapping JSON is invalid')}
         const mappedData={...data,source:sourceName};
-        const fieldInfo=await odooRpc(cfg.baseUrl,'object','execute_kw',[cfg.database,uid,cfg.apiKey,model,'fields_get',[],{'attributes':['type']}]);
         const validFields=new Set(Object.keys(fieldInfo||{}));
         const skipped=[];
         if(mapping && typeof mapping==='object'){
