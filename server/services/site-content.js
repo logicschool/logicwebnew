@@ -36,6 +36,7 @@ async function apply($,db,pathname){
   $('#batchRows').attr('data-site-managed','batches').html(rows.map(d=>`<tr data-sc-batch data-sc-branch="${esc(d.branch)}" data-sc-course="${esc(d.title)}" data-sc-year="${esc(d.year)}"><td>${esc(d.branch)}</td><td>${esc(d.title)}</td><td>${esc(d.schedule)}</td><td>${esc(d.time?d.time+' ('+d.mode+')':d.mode)}</td></tr>`).join('')+'<tr id="sc-batch-empty" '+(rows.length?'hidden':'')+'><td colspan="4">No matching batches found.</td></tr>');$('.source-note').text('Dates and seat availability can change. Please confirm the current intake with admissions.');
  }else if(kind==='testimonials'){$('.testimonial-video-grid').attr('data-site-managed','testimonials').html(rows.map((d,i)=>testimonial(d).replace('testimonial-video-card','testimonial-video-card'+(i===0?' testimonial-featured':''))).join('')||'<p>'+esc(config.emptyText)+'</p>');$('.testimonial-note-section').remove();}
  else $('[data-site-grid]').attr('data-site-managed',kind).html(rows.map(d=>['partners','affiliations'].includes(kind)?logo(d):card(d)).join('')||'<div class="sc-empty">'+esc(config.emptyText)+'</div>');
+ if(kind==='careers')require('./career-applications').renderApplications($,rows);
 }
 async function seed(db){
  if(await db.get('global_settings','website-content-import-v1'))return;
