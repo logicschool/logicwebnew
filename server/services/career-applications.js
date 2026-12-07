@@ -6,6 +6,7 @@ const {esc} = require('./content');
 function applicationForm(job) {
   return `<details class="job-apply"><summary class="btn btn-green" aria-label="Apply for ${esc(job.title)}">Apply for this job</summary>
     <form class="contact-form" method="post" action="/api/job-application" data-job-application>
+      <h3 id="apply-title-${esc(job.id)}">Apply for ${esc(job.title)}</h3>
       <input type="hidden" name="jobId" value="${esc(job.id)}">
       <label>Name<input required name="name" autocomplete="name" maxlength="150"></label>
       <label>Email<input required name="email" type="email" autocomplete="email" maxlength="200"></label>
@@ -36,7 +37,7 @@ function renderApplications($, rows) {
   }
   if (cards.length) {
     $('[data-site-grid]').first().before('<h2 data-site-generated>Current vacancies</h2>');
-    $('head').append('<script defer data-site-generated src="/assets/job-applications.js"></script><style data-site-generated>.job-requirements{margin:1.25rem 0;overflow-wrap:anywhere}.job-requirements h4{font-size:1rem;line-height:1.4;margin:0 0 .5rem}.job-requirements ul{list-style:disc outside;padding-inline-start:1.35rem;margin:0}.job-requirements li{line-height:1.5;margin:.3rem 0}.job-requirements li::marker{color:var(--green)}.job-apply{margin-top:1rem}.job-apply summary{cursor:pointer}.job-apply form{margin-top:1rem;min-width:0}.job-apply label,.job-apply input,.job-apply textarea{min-width:0;max-width:100%}[data-site-page="careers"] .sc-card-image{height:auto;object-fit:contain}</style>');
+    $('head').append('<script defer data-site-generated src="/assets/job-applications.js?v=dialog-1"></script><link rel="stylesheet" data-site-generated href="/assets/job-applications.css">');
   }
 }
 
@@ -59,7 +60,7 @@ function parseApplication(input) {
   return data;
 }
 
-async function submitApplication(db, req, res) {
+async function submitApplication(db, req, res, deliverLead) {
   const asPage = req.is('application/x-www-form-urlencoded');
   function reply(status, message) {
     if (asPage) {
@@ -85,11 +86,13 @@ async function submitApplication(db, req, res) {
     ), saved AS (
       INSERT INTO contact_submissions(id, kind, data, dedup_key, crm_status)
       SELECT $3, 'job-application', $4::jsonb || jsonb_build_object('position', vacancy.title),
-             claim.key, 'not_required' FROM vacancy CROSS JOIN claim RETURNING id
+             claim.key, 'pending' FROM vacancy CROSS JOIN claim RETURNING id, data
     )
-    SELECT title FROM vacancy`, [data.jobId, key, randomUUID(), JSON.stringify({...data, source:'Website Careers', page:'/careers'})]);
+    SELECT vacancy.title, saved.id, saved.data FROM vacancy LEFT JOIN saved ON true`, [data.jobId, key, randomUUID(), JSON.stringify({...data, source:'Website Careers', page:'/careers', formType:'Job application'})]);
   if (!result.rows.length) return reply(409, 'This vacancy is closed. Please check the current openings.');
-  return reply(200, 'Your application for ' + result.rows[0].title + ' has been received.');
+  const {id, data: application, title} = result.rows[0];
+  if (id) await deliverLead('job-application', application, id);
+  return reply(200, 'Your application for ' + title + ' has been received.');
 }
 
 module.exports = {renderApplications, submitApplication};
