@@ -1,5 +1,7 @@
 const express=require('express'),crypto=require('crypto');const {rateLimit}=require('express-rate-limit');
 module.exports=(db,legacy)=>{const r=express.Router();const limit=rateLimit({windowMs:600000,limit:20,standardHeaders:'draft-7',legacyHeaders:false,message:{ok:false,error:'Too many requests. Please try again later.'}});
+ r.post('/job-application', limit, express.urlencoded({extended:false, limit:'24kb'}), (req,res) =>
+   require('../services/career-applications').submitApplication(db,req,res));
  r.post(['/enquiry','/contact','/newsletter','/brochure/request'],limit,async(req,res)=>{const body=req.body||{},kind=req.path==='/brochure/request'?'brochure':req.path.slice(1);if(body.website)return res.status(400).json({ok:false,error:'Submission rejected'});
  const data={};for(const [k,v]of Object.entries(body)){if(typeof v==='object'||String(v).length>4000)return res.status(400).json({ok:false,error:'Invalid form fields'});if(!['__proto__','constructor','prototype','website','receivedAt','kind','id'].includes(k))data[k]=typeof v==='string'?v.trim():v;}
  if(kind!=='newsletter'&&(String(data.name||'').length<2||!/^\+?[\d\s().-]{7,25}$/.test(String(data.phone||''))||String(data.phone).replace(/\D/g,'').length<7||String(data.phone).replace(/\D/g,'').length>15))return res.status(400).json({ok:false,error:'Enter your name and a valid phone number'});
