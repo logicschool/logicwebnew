@@ -78,3 +78,75 @@ test('published vacancies take on-page applications and closed vacancies refuse 
   assert.equal(closed.status,409);
   assert.match(await closed.text(),/This vacancy is closed/);
 });
+
+test('private job CV uploads, duplicate submissions, CMS downloads and deletion', async t => {
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'logic-cv-'));
+  const crypto = require('node:crypto');
+  const password = crypto.randomUUID();
+  const previous = {...process.env};
+  Object.assign(process.env, {
+    NODE_ENV:'development', DEV_DATABASE:'pglite', DEV_DATABASE_DIR:path.join(folder, 'pg'),
+    CV_STORAGE_DIR:path.join(folder, 'files'), PORT:'0', SESSION_SECRET:crypto.randomUUID(),
+    PUBLIC_ORIGIN:'https://logic.example'
+  });
+  delete process.env.DATABASE_URL;
+  delete process.env.PGHOST;
+  const legacy = require('../server');
+  const deliveries = [];
+  t.mock.method(legacy, 'syncLeadToCrm', async (kind, data) => {
+    deliveries.push({kind, data});
+    return {attempted:true};
+  });
+  const {server, db} = await require('../server/app').start();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+    process.env = previous;
+    fs.rmSync(folder, {recursive:true, force:true});
+  });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const job = site.validate('careers', {title:'Marketing Staff',description:'Marketing',status:'published'});
+  await db.put('website_content', 'job-one', job);
+  const submit = (bytes, name = 'CV.pdf', type = 'application/pdf', jobId = 'job-one') => {
+    const form = new FormData();
+    const fields = {name:'Applicant', jobId, email:'test@example.org', phone:'9876543210'};
+    for (const [key,value] of Object.entries(fields)) form.set(key,value);
+    form.set('cv',new Blob([bytes],{type}),name);
+    return fetch(base+'/api/job-application',{method:'POST',body:form});
+  };
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n45\n%%EOF\n');
+  assert.equal((await submit('invalid')).status,400);
+  assert.equal((await submit(pdf,'wrong.png','image/png')).status,400);
+  assert.equal((await submit(Buffer.alloc(5*1024*1024+1))).status,413);
+  assert.equal((await submit(pdf,'CV.pdf','application/pdf','closed')).status,409);
+  const attempts = await Promise.all([submit(pdf),submit(pdf)]);
+  assert.deepEqual(attempts.map(r=>r.status),[200,200]);
+  assert.equal(deliveries.length,1);
+  assert.equal(fs.readdirSync(process.env.CV_STORAGE_DIR).length,1);
+  const {data} = deliveries[0];
+  assert.equal(data.position,'Marketing Staff');
+  assert.match(data.cvUrl,/^https:\/\/logic\.example\/admin\/#cv=[a-f0-9-]{36}$/);
+  const id = data.cvUrl.split('=')[1];
+  const url = base+'/api/admin/leads/'+id+'/cv';
+  assert.equal((await fetch(url)).status,401);
+  await db.query('INSERT INTO admin_users(username,password_hash) VALUES($1,$2)', ['qa',await require('bcryptjs').hash(password,4)]);
+  const login = await fetch(base+'/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'qa',password})});
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = {cookie, 'X-CSRF-Token':(await login.json()).csrfToken};
+  const result = await fetch(url,{headers});
+  assert.equal(result.status,200);
+  assert.match(result.headers.get('cache-control'),/no-store/);
+  assert.match(result.headers.get('content-disposition'),/^attachment;.*\.pdf/);
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()),pdf);
+  for (const format of ['png','jpeg']) {
+    const bytes = await require('sharp')({create:{width:24,height:24,channels:3,background:'white'}}).toFormat(format).toBuffer();
+    assert.equal((await submit(bytes,'CV.'+format,'image/'+format)).status,200);
+  }
+  assert.equal(deliveries.length,3);
+  assert.equal((await submit('', '', 'application/octet-stream')).status,200);
+  assert.equal(deliveries.length,4);
+  assert.equal(deliveries[3].data.cvUrl,undefined);
+  assert.equal((await fetch(base+'/api/admin/leads',{method:'DELETE',headers})).status,200);
+  assert.equal((await fetch(url,{headers})).status,404);
+  assert.deepEqual(fs.readdirSync(process.env.CV_STORAGE_DIR),[]);
+});

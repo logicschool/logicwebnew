@@ -32,10 +32,18 @@ async function start(){const prod=process.env.NODE_ENV==='production';if(!proces
  app.use('/api/admin',require('./routes/media')(db));
  app.delete('/api/admin/media',async(req,res)=>{const target=String(req.query.url||'');if(!/^\/(?:uploads|assets\/(?:images|course-icons))\/[a-zA-Z0-9_./%-]+$/.test(target)||target.includes('..')||target.startsWith('/uploads/brochures/'))return res.status(400).json({ok:false,error:'Invalid media path'});const file=path.resolve(root,'.'+decodeURIComponent(target));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return res.status(404).json({ok:false,error:'Media not found'});fs.unlinkSync(file);await db.query('DELETE FROM media_files WHERE url=$1',[target]);res.json({ok:true});});
 
+ const cvs = require('./services/application-cvs');
+ app.get('/api/admin/leads/:id/cv', (req,res) => cvs.download(db,req,res));
  const leads=async()=>(await db.query('SELECT id,kind,data,received_at,crm_status FROM contact_submissions ORDER BY received_at DESC LIMIT 10000')).rows.map(x=>({...x.data,id:x.id,kind:x.kind,receivedAt:x.received_at,crmStatus:x.crm_status}));
  app.get('/api/admin/leads',async(req,res)=>res.json({ok:true,leads:await leads()}));
  app.get('/api/admin/leads.csv',async(req,res)=>{const rows=await leads(),keys=[...new Set(rows.flatMap(Object.keys))],cell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';res.type('csv').attachment('logic-leads.csv').send([keys.map(cell).join(','),...rows.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\n'));});
- app.delete('/api/admin/leads',async(req,res)=>{await db.query('DELETE FROM contact_submissions');res.json({ok:true});});
+ app.delete('/api/admin/leads',async(req,res)=>{
+   const {rows} = await db.query(`DELETE FROM contact_submissions RETURNING id, kind, data->>'cvType' AS cv`);
+   for (const row of rows) {
+     if (row.kind === 'job-application' && row.cv) await cvs.remove(row.id);
+   }
+   res.json({ok:true});
+ });
  app.get('/api/admin/dashboard',async(req,res)=>res.json({ok:true,stats:{pages:fs.readdirSync(root).filter(x=>x.endsWith('.html')).length+fs.readdirSync(path.join(root,'courses')).length,media:(await db.query('SELECT count(*) FROM media_files')).rows[0].count,leads:(await db.query('SELECT count(*) FROM contact_submissions')).rows[0].count,backups:fs.readdirSync(path.join(root,'data/backups')).length},recentLeads:(await leads()).slice(0,5)}));
 
  app.put('/api/admin/page',async(req,res,next)=>{if(typeof req.body.html==='string'&&req.query.path==='branches.html'){const $=require('cheerio').load(req.body.html);for(const e of $('[data-branch-id]').toArray()){const n=$(e),id=n.attr('data-branch-id'),old=await db.get('branches',id);if(old)await db.put('branches',id,{...old,name:n.find('h3,h2').first().text(),phone:n.find('a[href^="tel:"]').first().text()});}await refresh();}if(typeof req.body.html==='string' && req.query.path==='index.html'){const $=require('cheerio').load(req.body.html);for(const e of $('[data-record-id]').toArray()){const n=$(e),id=n.attr('data-record-id'),old=await db.get('programs',id);if(!old)continue;const data=content.validate('programs',{...old,title:n.find('h3').text(),description:n.find('p').first().text(),category:n.attr('data-category'),categoryLabel:n.find('.course-tag').text(),duration:n.find('.duration').text(),url:n.find('a').attr('href'),image:n.find('.program-icon img').attr('src')});await db.put('programs',id,{...data,id});}await refresh();}next();});

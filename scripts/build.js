@@ -22,7 +22,7 @@ try {
   execFileSync(process.execPath,['--check',path.join(root,'server.js')],{stdio:'pipe'});
   for(const file of ['data/site-settings.json','data/content-seed.json','package.json','package-lock.json']) JSON.parse(fs.readFileSync(path.join(root,file),'utf8'));
   // Refuse to erase a folder that has been configured or used as a live CMS.
-  if(fs.existsSync(path.join(out,'.env')) || fs.existsSync(path.join(out,'data/backups')) || fs.existsSync(path.join(out,'data/dev-db'))) throw Error('dist has runtime data or .env. Back it up and move it before rebuilding; never build over a running CMS.');
+  if(fs.existsSync(path.join(out,'data/private-cvs')) || fs.existsSync(path.join(out,'.env')) || fs.existsSync(path.join(out,'data/backups')) || fs.existsSync(path.join(out,'data/dev-db'))) throw Error('dist has runtime data, private CVs or .env. Back it up and move it before rebuilding; never build over a running CMS.');
   fs.rmSync(stage,{recursive:true,force:true});fs.mkdirSync(stage,{recursive:true});
   for(const dir of directories) fs.cpSync(path.join(root,dir),path.join(stage,dir),{recursive:true});
   for(const e of fs.readdirSync(root,{withFileTypes:true})) if(e.isFile() && (/\.(html|md)$/.test(e.name) || ['server.js','package.json','package-lock.json','.env.example','robots.txt','sitemap.xml','update-manifest.json','UPDATE-WINDOWS.cmd'].includes(e.name))) fs.copyFileSync(path.join(root,e.name),path.join(stage,e.name));

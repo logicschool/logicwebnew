@@ -292,9 +292,9 @@ function serveBrochureDownload(res,token) {
   return json(res,400,{ok:false,error:'The brochure URL is not configured correctly'});
 }
 function compactLeadDescription(kind,data) {
-  const keys=kind==='job-application' ? ['position','jobId','portfolio','message','source','page'] : ['course','branch','mode','source','page','qualification','message','recommendation','formType','brochureKind','brochureLabel'];
+  const keys=kind==='job-application' ? ['position','jobId','cvUrl','portfolio','message','source','page'] : ['course','branch','mode','source','page','qualification','message','recommendation','formType','brochureKind','brochureLabel'];
   const lines=[`Website form: ${kind}`];
-  for(const k of keys) if(data[k]!==undefined && data[k]!==null && String(data[k]).trim()) lines.push(`${k}: ${String(data[k]).trim()}`);
+  for(const k of keys) if(data[k]!==undefined && data[k]!==null && String(data[k]).trim()) lines.push(`${k === 'cvUrl' ? 'Download CV (CMS sign-in)' : k}: ${String(data[k]).trim()}`);
   return lines.join('\n');
 }
 function crmSourceForLead(kind,data={}) {
@@ -365,7 +365,12 @@ async function syncLeadToCrm(kind,data) {
         ? await odooRpc(cfg.baseUrl,'object','execute_kw',[cfg.database,uid,cfg.apiKey,model,'fields_get',[],{attributes:['type','readonly']}])
         : {};
       const details = application ? compactLeadDescription(kind,data) : '';
-      const htmlDetails = application ? require('./server/services/content').esc(details).replace(/\n/g,'<br>') : '';
+      const escape = require('./server/services/content').esc;
+      let htmlDetails = application ? escape(details).replace(/\n/g,'<br>') : '';
+      if (application && data.cvUrl) {
+        const url = escape(data.cvUrl);
+        htmlDetails = htmlDetails.replace(url, () => `<a href="${url}">Open CV in Logic CMS</a>`);
+      }
       let values;
       if(model==='leads.logic'){
         const sourceId=await ensureOdooLeadSource(cfg,uid,sourceName);
