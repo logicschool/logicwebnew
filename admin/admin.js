@@ -20,7 +20,21 @@
     if(!r.ok)throw new Error(data.error||`Request failed (${r.status})`);return data;
   }
   function showLogin(){ $('#loginView').classList.remove('hidden'); $('#appView').classList.add('hidden'); }
-  function showApp(){ $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden'); }
+  function showApp(){
+    $('#loginView').classList.add('hidden');
+    $('#appView').classList.remove('hidden');
+    showLinkedCV();
+  }
+  function showLinkedCV() {
+    const panel = $('#linkedCV');
+    const match = location.hash.match(/^#cv=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i);
+    panel.hidden = !match;
+    if (!match || $('#appView').classList.contains('hidden')) return;
+    panel.querySelector('a').href = '/api/admin/leads/' + match[1] + '/cv';
+    go('leads');
+    panel.querySelector('a').focus();
+  }
+  window.addEventListener('hashchange', showLinkedCV);
   function formatBytes(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(1)+' MB'}
   function formatDate(d){try{return new Date(d).toLocaleString()}catch{return d||''}}
   function escapeHtml(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -328,12 +342,14 @@
 
   function applicantDetails(lead) {
     if (lead.kind !== 'job-application') return '';
+    const cv = lead.cvType
+      ? `<p><a href="/api/admin/leads/${encodeURIComponent(lead.id)}/cv" download>Download CV (${escapeHtml(lead.cvType.toUpperCase())})</a></p>` : '';
     const portfolio = /^https?:\/\//i.test(lead.portfolio || '')
       ? `<p><a href="${escapeHtml(lead.portfolio)}" target="_blank" rel="noopener noreferrer">Open CV or portfolio</a></p>` : '';
-    return `<details><summary>${escapeHtml(lead.position || 'Job application')}</summary>${portfolio}<p>${escapeHtml(lead.message || 'No message supplied.')}</p></details>`;
+    return `<details><summary>${escapeHtml(lead.position || 'Job application')}</summary>${cv}${portfolio}<p>${escapeHtml(lead.message || 'No message supplied.')}</p></details>`;
   }
   async function loadLeads(){try{const d=await api('/api/admin/leads');$('#leadsBody').innerHTML=d.leads.length?d.leads.map(l=>`<tr><td>${escapeHtml(formatDate(l.receivedAt))}</td><td><span class="lead-type">${escapeHtml(l.kind||'lead')}</span></td><td><b>${escapeHtml(l.name||'—')}</b>${applicantDetails(l)}</td><td>${escapeHtml(l.phone||'—')}</td><td>${escapeHtml(l.email||'—')}</td><td>${escapeHtml(l.course||'—')}</td><td>${escapeHtml(l.branch||'—')}</td><td>${escapeHtml(l.source||l.page||'—')}</td></tr>`).join(''):'<tr><td colspan="8">No leads yet.</td></tr>'}catch(e){toast(e.message,true)}}
-  async function clearLeads(){if(!confirm('Permanently clear all stored website leads? Export CSV first if you need a copy.'))return;try{await api('/api/admin/leads',{method:'DELETE'});await loadLeads();loadDashboard();toast('All leads cleared')}catch(e){toast(e.message,true)}}
+  async function clearLeads(){if(!confirm('Permanently delete all leads and their uploaded CVs? CSV exports do not contain the files.'))return;try{await api('/api/admin/leads',{method:'DELETE'});await loadLeads();loadDashboard();toast('All leads cleared')}catch(e){toast(e.message,true)}}
 
   async function loadDevFile(){try{const p=$('#devFileSelect').value;const d=await api('/api/admin/file?path='+encodeURIComponent(p));$('#devEditor').value=d.content}catch(e){toast(e.message,true)}}
   async function saveDevFile(){try{const p=$('#devFileSelect').value;await api('/api/admin/file?path='+encodeURIComponent(p),{method:'PUT',body:{content:$('#devEditor').value}});toast('File saved · backup created');loadBackups()}catch(e){toast(e.message,true)}}

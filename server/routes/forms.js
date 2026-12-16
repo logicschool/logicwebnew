@@ -1,4 +1,12 @@
 const express=require('express'),crypto=require('crypto');const {rateLimit}=require('express-rate-limit');
+const cvs = require('../services/application-cvs');
+const multipart = express.raw({type:'multipart/form-data', limit:cvs.maxBytes + 32768, inflate:false});
+function readUpload(req, res, next) {
+  multipart(req, res, error => {
+    if (error?.status === 413) return res.status(413).json({ok:false, error:cvs.sizeError});
+    next(error);
+  });
+}
 module.exports=(db,legacy)=>{const r=express.Router();const limit=rateLimit({windowMs:600000,limit:20,standardHeaders:'draft-7',legacyHeaders:false,message:{ok:false,error:'Too many requests. Please try again later.'}});
  async function deliverLead(kind, data, id) {
    let status, error = null;
@@ -15,7 +23,7 @@ module.exports=(db,legacy)=>{const r=express.Router();const limit=rateLimit({win
      console.error('Could not update CRM delivery status');
    }
  }
- r.post('/job-application', limit, express.urlencoded({extended:false, limit:'24kb'}), (req,res) =>
+ r.post('/job-application', limit, readUpload, express.urlencoded({extended:false, limit:'24kb'}), (req,res) =>
    require('../services/career-applications').submitApplication(db,req,res,deliverLead));
  r.post(['/enquiry','/contact','/newsletter','/brochure/request'],limit,async(req,res)=>{const body=req.body||{},kind=req.path==='/brochure/request'?'brochure':req.path.slice(1);if(body.website)return res.status(400).json({ok:false,error:'Submission rejected'});
  const data={};for(const [k,v]of Object.entries(body)){if(typeof v==='object'||String(v).length>4000)return res.status(400).json({ok:false,error:'Invalid form fields'});if(!['__proto__','constructor','prototype','website','receivedAt','kind','id'].includes(k))data[k]=typeof v==='string'?v.trim():v;}

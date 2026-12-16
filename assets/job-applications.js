@@ -29,6 +29,17 @@ document.querySelectorAll('form[data-job-application]').forEach(form => {
     dialog.addEventListener('close', () => trigger.focus());
   }
 
+  const cv = form.elements.cv;
+  cv?.addEventListener('change', () => {
+    const selected = cv.files[0];
+    let error = '';
+    if (selected && !/\.(pdf|jpe?g|png)$/i.test(selected.name)) error = 'Choose a PDF, JPG, JPEG or PNG file.';
+    else if (selected && selected.size > Number(cv.dataset.maxBytes)) error = 'Choose a CV of 5 MB or less.';
+    cv.setCustomValidity(error);
+    form.querySelector('[role="status"]').textContent = error;
+    if (error) cv.reportValidity();
+  });
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const button = form.querySelector('[type="submit"]');
@@ -39,9 +50,13 @@ document.querySelectorAll('form[data-job-application]').forEach(form => {
     try {
       const response = await fetch(form.action, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(Object.fromEntries(new FormData(form)))
+        headers: {Accept: 'application/json'},
+        body: new FormData(form)
       });
+      if (response.status === 413) {
+        status.textContent = 'The upload is too large. Choose a smaller CV (maximum 5 MB).';
+        return;
+      }
       const result = await response.json();
       if (!response.ok || !result.ok) {
         status.textContent = result.error || 'Please check your application and try again.';
