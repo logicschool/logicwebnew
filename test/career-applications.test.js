@@ -8,8 +8,17 @@ const path = require('node:path');
 const express = require('express');
 const cheerio = require('cheerio');
 const site = require('../server/services/site-content');
+const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n45\n%%EOF\n');
 
 test('published vacancies take on-page applications and closed vacancies refuse them', async t => {
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'logic-cv-required-'));
+  const previousStorage = process.env.CV_STORAGE_DIR;
+  process.env.CV_STORAGE_DIR = folder;
+  t.after(() => {
+    if (previousStorage === undefined) delete process.env.CV_STORAGE_DIR;
+    else process.env.CV_STORAGE_DIR = previousStorage;
+    fs.rmSync(folder, {recursive:true, force:true});
+  });
   const store = new PGlite();
   const db = {
     query: (sql, args) => store.query(sql, args),
@@ -28,6 +37,8 @@ test('published vacancies take on-page applications and closed vacancies refuse 
   await site.apply($,db,'/careers');
   assert.equal($('[data-job-application] input[name=jobId]').val(),'open');
   assert.equal($('[data-job-application]').length,1);
+  assert.equal($('[data-job-application] input[type=file][name=cv][required]').length,1);
+  assert.equal($('[data-job-application] input[name=portfolio][required]').length,0);
   assert.equal($('[data-site-grid] img').attr('src'),job.image);
   assert.deepEqual($('.job-requirements li').map((_, item) => $(item).text()).get(),
     ['Teaching experience', 'Excel & reporting', 'Explain <concepts>']);
@@ -50,7 +61,23 @@ test('published vacancies take on-page applications and closed vacancies refuse 
   t.after(() => new Promise(resolve => server.close(resolve)));
   const endpoint = 'http://127.0.0.1:'+server.address().port+'/api/job-application';
   const applicant = {jobId:'open',name:'Test Applicant',email:'applicant@example.invalid',phone:'1234567890',portfolio:'https://example.org/cv',message:'Available in Kochi'};
-  const submit = changes => fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...applicant,...changes})});
+  const submit = (changes, {includeCV = true, accept = 'application/json'} = {}) => {
+    const form = new FormData();
+    for (const [key,value] of Object.entries({...applicant,...changes})) form.set(key,value);
+    if (includeCV) form.set('cv', new Blob([pdf], {type:'application/pdf'}), 'CV.pdf');
+    return fetch(endpoint,{method:'POST',headers:{Accept:accept},body:form});
+  };
+  const missingCV = await submit({}, {includeCV:false});
+  assert.equal(missingCV.status,400);
+  assert.match((await missingCV.json()).error,/upload your CV/i);
+  const jsonOnly = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(applicant)});
+  assert.equal(jsonOnly.status,400);
+  assert.match((await jsonOnly.json()).error,/upload your CV/i);
+  const formOnly = await fetch(endpoint,{method:'POST',body:new URLSearchParams(applicant)});
+  assert.equal(formOnly.status,400);
+  assert.match(await formOnly.text(),/upload your CV/i);
+  assert.equal((await db.query('SELECT id FROM contact_submissions')).rows.length,0);
+  assert.equal(deliveries.length,0);
   assert.equal((await submit({portfolio:'invalid'})).status,400);
   assert.equal((await submit({jobId:'hidden'})).status,409);
   assert.equal((await submit({jobId:'missing'})).status,409);
@@ -74,7 +101,7 @@ test('published vacancies take on-page applications and closed vacancies refuse 
   const statuses = await db.query('SELECT crm_status FROM contact_submissions');
   assert.deepEqual(statuses.rows.map(item => item.crm_status).sort(), ['disabled','failed','synced']);
   await db.query('UPDATE website_content SET data=$1 WHERE id=$2',[draft,'open']);
-  const closed = await fetch(endpoint,{method:'POST',body:new URLSearchParams(applicant)});
+  const closed = await submit({}, {accept:'text/html'});
   assert.equal(closed.status,409);
   assert.match(await closed.text(),/This vacancy is closed/);
 });
@@ -114,7 +141,6 @@ test('private job CV uploads, duplicate submissions, CMS downloads and deletion'
     form.set('cv',new Blob([bytes],{type}),name);
     return fetch(base+'/api/job-application',{method:'POST',body:form});
   };
-  const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n45\n%%EOF\n');
   assert.equal((await submit('invalid')).status,400);
   assert.equal((await submit(pdf,'wrong.png','image/png')).status,400);
   assert.equal((await submit(Buffer.alloc(5*1024*1024+1))).status,413);
@@ -143,9 +169,8 @@ test('private job CV uploads, duplicate submissions, CMS downloads and deletion'
     assert.equal((await submit(bytes,'CV.'+format,'image/'+format)).status,200);
   }
   assert.equal(deliveries.length,3);
-  assert.equal((await submit('', '', 'application/octet-stream')).status,200);
-  assert.equal(deliveries.length,4);
-  assert.equal(deliveries[3].data.cvUrl,undefined);
+  assert.equal((await submit('', '', 'application/octet-stream')).status,400);
+  assert.equal(deliveries.length,3);
   assert.equal((await fetch(base+'/api/admin/leads',{method:'DELETE',headers})).status,200);
   assert.equal((await fetch(url,{headers})).status,404);
   assert.deepEqual(fs.readdirSync(process.env.CV_STORAGE_DIR),[]);
