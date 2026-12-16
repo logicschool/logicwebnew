@@ -12,11 +12,11 @@ function applicationForm(job) {
       <label>Name<input required name="name" autocomplete="name" maxlength="150"></label>
       <label>Email<input required name="email" type="email" autocomplete="email" maxlength="200"></label>
       <label>Phone<input required name="phone" type="tel" autocomplete="tel" maxlength="25"></label>
-      <label>Upload CV (optional)
-        <input name="cv" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" aria-describedby="cv-help-${esc(job.id)}" data-max-bytes="${cvs.maxBytes}">
+      <label>Upload CV (required)
+        <input required name="cv" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" aria-describedby="cv-help-${esc(job.id)}" data-max-bytes="${cvs.maxBytes}">
       </label>
       <small id="cv-help-${esc(job.id)}">PDF, JPG, JPEG or PNG · Maximum 5 MB</small>
-      <label>CV or portfolio link (optional)<input name="portfolio" type="url" placeholder="https://" maxlength="2000"></label>
+      <label>Portfolio link (optional)<input name="portfolio" type="url" placeholder="https://" maxlength="2000"></label>
       <label>Message (optional)<textarea name="message" rows="3" maxlength="4000"></textarea></label>
       <label class="form-honeypot" aria-hidden="true">Leave this blank<input name="website" tabindex="-1" autocomplete="off"></label>
       <p class="sc-info">By submitting, you agree that Logic may contact you about your application. <a href="/privacy">Privacy policy</a>.</p>
@@ -60,7 +60,7 @@ function parseApplication(input) {
   if (!/^\+?[\d ().-]+$/.test(data.phone) || !/^\d{7,15}$/.test(data.phone.replace(/\D/g, ''))) throw Error('Please enter a valid phone number.');
   if (data.portfolio) {
     const url = URL.parse(data.portfolio);
-    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw Error('Enter a full web link for your CV or portfolio.');
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw Error('Enter a full web link for your portfolio.');
   }
   return data;
 }
@@ -79,8 +79,8 @@ async function submitApplication(db, req, res, deliverLead) {
   try {
     const {fields, file} = multipart ? await cvs.readMultipart(req) : {fields: req.body || {}};
     data = parseApplication(fields);
-    if (file) cv = await cvs.validateFile(file);
-    else if ('cv' in fields) throw Error('Please select the CV file again.');
+    if (!file) throw Error('Please upload your CV to apply.');
+    cv = await cvs.validateFile(file);
   } catch (error) {
     return reply(error.message === cvs.sizeError ? 413 : 400, error.message);
   }
